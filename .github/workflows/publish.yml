@@ -1,0 +1,40 @@
+name: Publish update
+
+# A new version arrives as a push to the branch `incoming`, holding incoming/quiver.apk and
+# incoming/release.json ({"tag", "name", "notes"}), sent by tools/publish-update.sh in the Quiver
+# repository. This checks that the APK is signed with Quiver's key, makes it a release (which is
+# what the app looks for) and deletes the branch, so the APK is kept only in the release.
+on:
+  push:
+    branches: [ incoming ]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the upload
+        uses: actions/checkout@v4
+
+      - name: Check the APK's signing key
+        env:
+          QUIVER_KEY_SHA256: bd775bd33182f40d3a559737800bf4152e4f114116a6f84cafbf04dfe47ebd3a
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs incoming/quiver.apk | tee certs.txt
+          grep -qi "SHA-256 digest: $QUIVER_KEY_SHA256" certs.txt || { echo "::error::quiver.apk is not signed with Quiver's key"; exit 1; }
+
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=$(jq -r .tag incoming/release.json)
+          name=$(jq -r .name incoming/release.json)
+          jq -r .notes incoming/release.json > notes.txt
+          gh release create "$tag" incoming/quiver.apk --repo "$GITHUB_REPOSITORY" --target main --title "$name" --notes-file notes.txt --latest
+
+      - name: Delete the upload branch
+        if: always()
+        run: git push origin --delete incoming
